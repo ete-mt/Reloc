@@ -9,42 +9,72 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 30
 
     steps:
+      - name: Check build environment
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          xcodebuild -showsdks
+
       - name: Checkout source
         uses: actions/checkout@v4
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          brew install xcodegen
+          xcodegen --version
 
-      - name: Prepare resource directory
-        run: mkdir -p Reloc/Resources/MFi
+      - name: Prepare resources
+        run: |
+          mkdir -p Reloc/Resources/MFi
+          ls -la Reloc/Resources/MFi
 
       - name: Generate Xcode project
-        run: xcodegen generate
+        run: |
+          xcodegen generate --spec project.yml
+          xcodebuild -list -project Reloc.xcodeproj
 
       - name: Build Reloc
         run: |
-          xcodebuild build \
+          set -o pipefail
+          xcodebuild \
             -project Reloc.xcodeproj \
             -scheme Reloc \
             -configuration Release \
             -sdk iphoneos \
-            -derivedDataPath build/DerivedData \
-            CODE_SIGNING_ALLOWED=NO
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
 
       - name: Package IPA
         run: |
-          mkdir -p build/Payload
-          ditto build/DerivedData/Build/Products/Release-iphoneos/Reloc.app build/Payload/Reloc.app
-          cd build
-          zip -qr Reloc.ipa Payload
+          APP="build/Build/Products/Release-iphoneos/Reloc.app"
+          test -d "$APP"
+          mkdir -p output/Payload
+          ditto "$APP" output/Payload/Reloc.app
+          cd output
+          zip -qry Reloc.ipa Payload
+          ls -lh Reloc.ipa
+          unzip -t Reloc.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
           name: Reloc-IPA
-          path: build/Reloc.ipa
+          path: output/Reloc.ipa
           retention-days: 7
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Build-Log
+          path: build.log
+          if-no-files-found: ignore
